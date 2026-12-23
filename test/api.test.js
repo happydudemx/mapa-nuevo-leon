@@ -1,9 +1,10 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { abrirBase, respaldar } from '../db.js';
 import { crearServidor } from '../server.js';
 import { municipioDe } from '../geo.js';
 
@@ -132,4 +133,36 @@ test('no sirve archivos fuera de public', async () => {
   for (const r of ['/..%2fserver.js', '/..%2fdata%2fmapa.db', '/%', '/no-existe.js']) {
     assert.ok([400, 404].includes((await fetch(base + r)).status), r);
   }
+});
+
+test('salud y límite de intentos por visitante', async () => {
+  assert.equal((await cliente()('GET', '/api/salud')).ok, true);
+  const d = mkdtempSync(join(tmpdir(), 'mapa-'));
+  const s2 = crearServidor({ datos: d, cabeceraIp: 'cf-connecting-ip' });
+  await new Promise((r) => s2.listen(0, r));
+  const entrar = async (ip) => (await fetch(`http://localhost:${s2.address().port}/api/entrar`, {
+    method: 'POST', body: JSON.stringify({ nombre: 'nadie', clave: 'x' }),
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
+  })).status;
+  for (let i = 0; i < 15; i++) assert.equal(await entrar('192.0.2.1'), 401);
+  assert.equal(await entrar('192.0.2.1'), 429);
+  assert.equal(await entrar('192.0.2.2'), 401);
+  await s2.cerrar();
+  rmSync(d, { recursive: true });
+});
+
+test('respaldo diario legible y con un máximo de 7 copias', () => {
+  const d = mkdtempSync(join(tmpdir(), 'mapa-'));
+  const db = abrirBase(d);
+  db.prepare("INSERT INTO usuarios (nombre, clave, creado) VALUES ('ana', 'x', 1)").run();
+  mkdirSync(join(d, 'respaldos'));
+  for (let i = 1; i <= 9; i++) writeFileSync(join(d, 'respaldos', `mapa-2020-01-0${i}.db`), '');
+  respaldar(db, d);
+  respaldar(db, d);
+  const copias = readdirSync(join(d, 'respaldos')).sort();
+  assert.equal(copias.length, 7);
+  const copia = new DatabaseSync(join(d, 'respaldos', copias.at(-1)));
+  assert.equal(copia.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n, 1);
+  copia.close(); db.close();
+  rmSync(d, { recursive: true });
 });

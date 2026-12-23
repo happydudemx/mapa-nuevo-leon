@@ -1,0 +1,23 @@
+# Referencia: https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: mapa-nuevo-leon
+    runtime: docker
+    plan: 0.5c-512mb # El plan gratuito no admite disco persistente
+    region: ohio # No se puede cambiar después de crear el servicio
+    branch: main
+    autoDeployTrigger: commit
+    healthCheckPath: /api/salud
+    disk:
+      name: datos
+      mountPath: /data
+      sizeGB: 1 # Se puede ampliar, no reducir
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: COOKIE_SECURE
+        value: "1"
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
+      - key: APROBACIONES_PARA_CONFIANZA
+        value: "3"

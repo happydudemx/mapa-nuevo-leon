@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -44,6 +44,20 @@ export function abrirBase(carpeta) {
       usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, fecha INTEGER NOT NULL);
   `);
   return db;
+}
+
+/** Copia consistente del día en respaldos/. Conserva las 7 más recientes. No incluye fotos. */
+export function respaldar(db, carpeta) {
+  const destino = join(carpeta, 'respaldos');
+  mkdirSync(destino, { recursive: true });
+  const final = join(destino, `mapa-${new Date().toISOString().slice(0, 10)}.db`);
+  if (existsSync(final)) return;
+  const parcial = `${final}.parcial`;
+  rmSync(parcial, { force: true });
+  db.prepare('VACUUM INTO ?').run(parcial);
+  renameSync(parcial, final);
+  const copias = readdirSync(destino).filter((n) => /^mapa-\d{4}-\d\d-\d\d\.db$/.test(n)).sort();
+  for (const n of copias.slice(0, -7)) rmSync(join(destino, n));
 }
 
 export async function cifrarClave(clave) {

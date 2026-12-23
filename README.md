@@ -36,7 +36,27 @@ Las categorías se editan en `categorias.js`. Variables de entorno:
 | `APROBACIONES_PARA_CONFIANZA` | `3` | Puntos publicados para omitir la revisión. `0` la desactiva |
 | `COOKIE_SECURE` | vacío | Use `1` en producción con HTTPS |
 | `TRUST_PROXY` | vacío | Use `1` solo detrás de un proxy propio que escriba `X-Forwarded-For` |
+| `CLIENT_IP_HEADER` | vacío | Cabecera con la IP del visitante, solo si el proveedor siempre la sobrescribe. Se usa para los límites de intentos |
 | `TILE_URL`, `TILE_ATTRIBUTION` | OpenStreetMap | Proveedor del mapa base |
+
+## Publicar en Render
+
+[![Publicar en Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/happydudemx/mapa-nuevo-leon)
+
+`render.yaml` define el servicio, el disco y las variables.
+
+1. Abra el botón anterior, inicie sesión, revise el costo y confirme.
+2. Cuando el servicio esté activo, abra **Shell** en su panel y cree la cuenta administradora:
+
+   ```bash
+   npm run admin -- su_usuario
+   ```
+
+3. Entre al sitio con esa cuenta y publique un punto de prueba.
+
+Cada cambio en `main` se publica automáticamente, con unos segundos de interrupción porque el servicio usa disco.
+
+**Respaldos.** El servidor guarda una copia diaria de la base en `/data/respaldos` y conserva 7. Render toma además una instantánea diaria del disco, disponible 7 días. Descargue copias periódicamente fuera de Render. Si restaura una instantánea y la base falla, detenga el servidor, elimine `mapa.db-wal` y `mapa.db-shm`, y reemplace `mapa.db` por la copia más reciente de `respaldos`.
 
 ## Producción
 

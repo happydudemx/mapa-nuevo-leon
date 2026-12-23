@@ -4,7 +4,7 @@ import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CATEGORIAS } from './categorias.js';
-import { abrirBase, cifrarClave, verificarClave } from './db.js';
+import { abrirBase, cifrarClave, respaldar, verificarClave } from './db.js';
 import { municipioDe } from './geo.js';
 
 const RAIZ = fileURLToPath(new URL('.', import.meta.url));
@@ -27,6 +27,8 @@ export function crearServidor({
   confianza = Number(process.env.APROBACIONES_PARA_CONFIANZA ?? 3),
   // Active TRUST_PROXY=1 solo detrás de un proxy propio que escriba X-Forwarded-For.
   proxy = process.env.TRUST_PROXY === '1',
+  // Cabecera con la IP del visitante que el proveedor siempre sobrescribe (p. ej. cf-connecting-ip). Tiene prioridad.
+  cabeceraIp = process.env.CLIENT_IP_HEADER?.toLowerCase(),
   cookieSegura = process.env.COOKIE_SECURE === '1',
   teselas = process.env.TILE_URL ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   atribucion = process.env.TILE_ATTRIBUTION ?? '© colaboradores de OpenStreetMap',
@@ -53,6 +55,9 @@ export function crearServidor({
     for (const [k, c] of contadores) if (c.fin < ahora) contadores.delete(k);
     q('DELETE FROM sesiones WHERE expira < ?').run(ahora);
   }, 600_000).unref();
+  const copiar = () => { try { respaldar(db, datos); } catch (e) { console.error('No se pudo respaldar:', e); } };
+  copiar();
+  const copias = setInterval(copiar, 3_600_000).unref();
   const latido = setInterval(() => { for (const c of clientes) c.res.write(': \n\n'); }, 25_000).unref();
 
   function emitir(evento, soloAdmin = false) {
@@ -138,6 +143,7 @@ export function crearServidor({
   // --- Rutas: [método, patrón, nivel de acceso, función] ---
   const rutas = [
     ['GET', '/api/config', 'todos', () => ({ categorias: CATEGORIAS, teselas, atribucion })],
+    ['GET', '/api/salud', 'todos', () => ({ ok: Boolean(q('SELECT COUNT(*) AS n FROM usuarios').get()) })],
     ['GET', '/api/yo', 'todos', ({ u }) => ({ usuario: perfil(u) })],
 
     ['POST', '/api/registro', 'todos', async ({ b, ip, res }) => {
@@ -338,7 +344,7 @@ export function crearServidor({
       if (r.acceso === 'admin') exigir(esAdmin(u), 403, 'Solo para administración.');
       const b = ['POST', 'PUT'].includes(req.method) ? await leerCuerpo(req) : null;
       const reenviada = proxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim();
-      const ip = reenviada || req.socket.remoteAddress;
+      const ip = (cabeceraIp && req.headers[cabeceraIp]) || reenviada || req.socket.remoteAddress;
       return json(res, 200, await r.fn({ req, res, u, b, ip, id: Number(r.re.exec(ruta)[1]) }));
     }
 
@@ -362,7 +368,7 @@ export function crearServidor({
       json(res, codigo, { error: codigo === 500 ? 'Error interno. Intente de nuevo.' : e.message });
     });
   });
-  servidor.on('close', () => { clearInterval(limpieza); clearInterval(latido); db.close(); });
+  servidor.on('close', () => { clearInterval(limpieza); clearInterval(latido); clearInterval(copias); db.close(); });
   servidor.cerrar = () => { for (const c of clientes) c.res.end(); servidor.closeAllConnections(); return new Promise((r) => servidor.close(r)); };
   return servidor;
 }

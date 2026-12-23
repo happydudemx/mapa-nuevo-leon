@@ -1,0 +1,13 @@
+{
+  "name": "mapa-nuevo-leon",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mapa colaborativo de Nuevo León, México",
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "admin": "node --disable-warning=ExperimentalWarning crear-admin.js",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.js"
+  }
+}

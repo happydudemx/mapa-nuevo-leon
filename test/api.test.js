@@ -1,0 +1,135 @@
+import test, { after, before } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { crearServidor } from '../server.js';
+import { municipioDe } from '../geo.js';
+
+let s, base, dir;
+before(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'mapa-'));
+  s = crearServidor({ datos: dir, confianza: 2, limites: false });
+  await new Promise((r) => s.listen(0, r));
+  base = `http://localhost:${s.address().port}`;
+});
+after(async () => { await s.cerrar(); rmSync(dir, { recursive: true }); });
+
+function cliente() {
+  let cookie = '';
+  return async (metodo, ruta, cuerpo, extra = {}) => {
+    const r = await fetch(base + ruta, {
+      method: metodo, body: cuerpo && JSON.stringify(cuerpo),
+      headers: { cookie, ...(cuerpo && { 'content-type': 'application/json' }), ...extra },
+    });
+    const c = r.headers.get('set-cookie');
+    if (c) cookie = c.split(';')[0];
+    const tipo = r.headers.get('content-type') ?? '';
+    return { estado: r.status, ...(tipo.includes('json') ? await r.json() : {}) };
+  };
+}
+const PUNTO = { titulo: 'Bache grande', descripcion: '', categoria: 'vialidad', lat: 25.67, lng: -100.31 };
+async function cuenta(nombre) {
+  const c = cliente();
+  assert.equal((await c('POST', '/api/registro', { nombre, clave: 'clave-larga-1' })).estado, 200);
+  return c;
+}
+async function admin(nombre) {
+  const c = await cuenta(nombre);
+  const db = new DatabaseSync(join(dir, 'mapa.db'));
+  db.prepare("UPDATE usuarios SET rol = 'admin' WHERE nombre = ?").run(nombre);
+  db.close();
+  return c;
+}
+
+test('ubica municipios y descarta puntos fuera del estado', () => {
+  assert.equal(municipioDe(25.67, -100.31), 'Monterrey');
+  assert.equal(municipioDe(24.86, -99.565), 'Linares');
+  assert.equal(municipioDe(19.43, -99.13), null);
+});
+
+test('una visita sin cuenta puede ver y no puede contribuir', async () => {
+  const v = cliente();
+  assert.equal((await v('GET', '/api/puntos')).estado, 200);
+  assert.equal((await v('GET', '/api/actividad')).estado, 200);
+  for (const [m, r] of [['POST', '/api/puntos'], ['PUT', '/api/puntos/1'], ['DELETE', '/api/puntos/1'],
+    ['POST', '/api/puntos/1/voto'], ['POST', '/api/puntos/1/estado'], ['POST', '/api/puntos/1/comentarios'],
+    ['POST', '/api/puntos/1/aviso'], ['POST', '/api/puntos/1/moderar'], ['GET', '/api/moderacion'], ['DELETE', '/api/comentarios/1']]) {
+    assert.equal((await v(m, r, m === 'GET' || m === 'DELETE' ? undefined : PUNTO)).estado, 401, `${m} ${r}`);
+  }
+});
+
+test('revisión previa, confianza y permisos', async () => {
+  const ana = await cuenta('ana'), beto = await cuenta('beto'), jefa = await admin('jefa'), v = cliente();
+  const { punto } = await ana('POST', '/api/puntos', PUNTO);
+  assert.equal(punto.publicacion, 'pendiente');
+  assert.equal(punto.municipio, 'Monterrey');
+  assert.equal((await v('GET', `/api/puntos/${punto.id}`)).estado, 404);
+  assert.equal((await beto('GET', `/api/puntos/${punto.id}`)).estado, 404);
+  assert.equal((await ana('GET', `/api/puntos/${punto.id}`)).estado, 200);
+  assert.equal((await ana('POST', `/api/puntos/${punto.id}/moderar`, { publicacion: 'publicado' })).estado, 403);
+  assert.equal((await jefa('GET', '/api/moderacion')).pendientes.length, 1);
+  await jefa('POST', `/api/puntos/${punto.id}/moderar`, { publicacion: 'publicado' });
+  assert.equal((await v('GET', '/api/puntos')).puntos.length, 1);
+
+  assert.equal((await beto('PUT', `/api/puntos/${punto.id}`, PUNTO)).estado, 403);
+  assert.equal((await beto('DELETE', `/api/puntos/${punto.id}`)).estado, 403);
+  assert.equal((await beto('POST', `/api/puntos/${punto.id}/estado`, { resuelto: true })).estado, 403);
+  assert.equal((await ana('POST', `/api/puntos/${punto.id}/voto`, { valor: 1 })).estado, 403);
+  assert.equal((await beto('POST', `/api/puntos/${punto.id}/voto`, { valor: 1 })).punto.aFavor, 1);
+  assert.equal((await beto('POST', `/api/puntos/${punto.id}/voto`, { valor: -1 })).punto.aFavor, 0);
+  assert.equal((await ana('POST', `/api/puntos/${punto.id}/estado`, { resuelto: true })).punto.resuelto, 1);
+
+  assert.equal((await beto('POST', `/api/puntos/${punto.id}/comentarios`, { texto: 'Lo vi hoy' })).punto.comentarios, 1);
+  const c = (await v('GET', `/api/puntos/${punto.id}`)).comentarios[0];
+  assert.equal((await ana('DELETE', `/api/comentarios/${c.id}`)).estado, 403);
+  assert.equal((await beto('DELETE', `/api/comentarios/${c.id}`)).punto.comentarios, 0);
+
+  await beto('POST', `/api/puntos/${punto.id}/aviso`, { motivo: 'Dato falso' });
+  assert.deepEqual((await jefa('GET', '/api/moderacion')).avisados[0].motivos, ['Dato falso']);
+
+  assert.equal((await ana('PUT', `/api/puntos/${punto.id}`, { ...PUNTO, titulo: 'Otro título' })).punto.publicacion, 'pendiente');
+  await jefa('POST', `/api/puntos/${punto.id}/moderar`, { publicacion: 'publicado' });
+  const dos = (await ana('POST', '/api/puntos', PUNTO)).punto;
+  await jefa('POST', `/api/puntos/${dos.id}/moderar`, { publicacion: 'publicado' });
+  assert.equal((await ana('POST', '/api/puntos', PUNTO)).punto.publicacion, 'publicado');
+  assert.equal((await ana('DELETE', `/api/puntos/${dos.id}`)).estado, 200);
+});
+
+test('validación, fotos, origen y sesión', async () => {
+  const c = await cuenta('carla');
+  assert.equal((await c('POST', '/api/puntos', { ...PUNTO, lat: 19.4, lng: -99.1 })).estado, 400);
+  assert.equal((await c('POST', '/api/puntos', { ...PUNTO, categoria: 'x' })).estado, 400);
+  assert.equal((await c('POST', '/api/puntos', { ...PUNTO, foto: 'data:image/jpeg;base64,PHN2Zz4=' })).estado, 400);
+  assert.equal((await c('POST', '/api/puntos', PUNTO, { origin: 'https://otro.example' })).estado, 403);
+  const foto = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]).toString('base64')}`;
+  const { punto } = await c('POST', '/api/puntos', { ...PUNTO, foto });
+  assert.equal(punto.conFoto, 1);
+  assert.equal((await c('GET', `/api/puntos/${punto.id}/foto`)).estado, 200);
+  assert.equal((await cliente()('GET', `/api/puntos/${punto.id}/foto`)).estado, 404);
+  assert.equal((await cliente()('POST', '/api/registro', { nombre: 'CARLA', clave: 'clave-larga-1' })).estado, 409);
+  assert.equal((await cliente()('POST', '/api/entrar', { nombre: 'carla', clave: 'incorrecta' })).estado, 401);
+  await c('POST', '/api/salir', {});
+  assert.equal((await c('GET', '/api/yo')).usuario, null);
+});
+
+test('los eventos en vivo solo muestran contenido publicado', async () => {
+  const r = await fetch(`${base}/api/eventos`);
+  const lector = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  const d = await cuenta('dora'), jefa = await admin('jefa2');
+  const { punto } = await d('POST', '/api/puntos', { ...PUNTO, titulo: 'Título reservado' });
+  let t = '';
+  while (!t.includes('"baja"')) t += (await lector.read()).value;
+  assert.ok(!t.includes('Título reservado'));
+  assert.ok(!t.includes('"cola"'));
+  await jefa('POST', `/api/puntos/${punto.id}/moderar`, { publicacion: 'publicado' });
+  while (!t.includes('Título reservado')) t += (await lector.read()).value;
+  await lector.cancel();
+});
+
+test('no sirve archivos fuera de public', async () => {
+  for (const r of ['/..%2fserver.js', '/..%2fdata%2fmapa.db', '/%', '/no-existe.js']) {
+    assert.ok([400, 404].includes((await fetch(base + r)).status), r);
+  }
+});

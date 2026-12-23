@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mapa de Nuevo León</title>
+<meta name="description" content="Mapa colaborativo de Nuevo León: lugares y reportes ciudadanos en los 51 municipios.">
+<meta name="theme-color" content="#17352f">
+<link rel="icon" href="/icono.svg" type="image/svg+xml">
+<link rel="preload" href="/vendor/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/vendor/leaflet.css">
+<link rel="stylesheet" href="/vendor/MarkerCluster.css">
+<link rel="stylesheet" href="/estilo.css">
+</head>
+<body>
+<aside id="panel" aria-label="Panel del mapa">
+  <header>
+    <button id="plegar" class="icono" aria-expanded="true" aria-controls="cuerpo" aria-label="Plegar o desplegar el panel"></button>
+    <h1>Nuevo León</h1>
+    <div id="cuenta"></div>
+  </header>
+  <nav id="pestanas" aria-label="Secciones"></nav>
+  <div id="cuerpo"></div>
+</aside>
+<main>
+  <div id="mapa" aria-label="Mapa de Nuevo León"></div>
+  <div id="colocar" hidden>
+    <p>Toque el mapa en la ubicación del punto.</p>
+    <button id="centro" class="boton claro">Usar el centro</button>
+    <button id="cancelar" class="boton enlace-claro">Cancelar</button>
+  </div>
+  <button id="agregar" class="boton principal"></button>
+</main>
+<dialog id="dialogo"></dialog>
+<div id="aviso" role="status" aria-live="polite"></div>
+<noscript>Este mapa necesita JavaScript.</noscript>
+<script src="/vendor/leaflet.js"></script>
+<script src="/vendor/leaflet.markercluster.js"></script>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

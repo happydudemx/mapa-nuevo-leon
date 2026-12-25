@@ -21,7 +21,7 @@ svg.i { width: 1.2em; height: 1.2em; fill: none; stroke: currentColor; stroke-wi
 #cuenta { display: flex; align-items: center; gap: 6px; min-width: 0; }
 #cuenta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 110px; }
 #pestanas { display: flex; background: var(--sierra); padding: 0 8px; }
-#pestanas button { flex: 1; min-height: 42px; border: 0; background: none; color: #cfddd8; border-bottom: 3px solid transparent; font-weight: 600; white-space: nowrap; }
+#pestanas button { flex: 1 1 auto; padding: 0 6px; min-height: 42px; border: 0; background: none; color: #cfddd8; border-bottom: 3px solid transparent; font-weight: 600; white-space: nowrap; }
 #pestanas button[aria-current=true] { color: #fff; border-color: var(--sol); }
 #cuerpo { flex: 1; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
 .seccion { padding: 14px 16px; border-bottom: 1px solid var(--linea); }
@@ -71,20 +71,40 @@ textarea { min-height: 90px; resize: vertical; }
 .estado.ok { background: #d3eedb; color: #14522a; }
 .estado.mal { background: #fbdcd9; color: #8c1d18; }
 .comentario { padding: 10px 0; border-top: 1px solid var(--linea); overflow-wrap: anywhere; }
+.detalle .comentario img { border-radius: 8px; margin-bottom: 8px; }
+.lugar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.ficha-zona { border: 1px solid var(--linea); background: var(--fondo); border-radius: 6px; padding: 4px 9px; min-height: 32px; font-size: 14px; display: inline-flex; align-items: center; gap: 5px; text-align: left; }
+.ficha-zona:hover { border-color: var(--sierra); }
+.lugar-nuevo { background: var(--fondo); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px; }
+.lugar-nuevo .error { margin: 0; }
+.cercanos { border-top: 1px solid var(--linea); margin-top: 8px; padding-top: 8px; display: grid; gap: 6px; }
+.cercanos .fila { flex-wrap: nowrap; }
+.migas { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.crece { flex: 1; min-width: 0; }
+.cuenta { font-weight: 750; font-size: 18px; font-variant-numeric: tabular-nums; }
+.lista button[aria-current=true] { background: var(--fondo); box-shadow: inset 4px 0 var(--sol); }
 .error { color: var(--error); font-weight: 600; margin-bottom: 10px; }
 .error:empty { display: none; }
 
 main { position: relative; min-width: 0; }
 #mapa { position: absolute; inset: 0; background: #dfe7e4; font-family: inherit; z-index: 0; }
-.leaflet-tile-pane { filter: saturate(.55) contrast(.96) brightness(1.03); }
-.leaflet-container .leaflet-control-attribution { font-size: 11px; }
-.leaflet-bar a { width: 40px !important; height: 40px !important; line-height: 40px !important; }
-.pin { border-radius: 50% 50% 50% 4px; rotate: -45deg; background: var(--c); border: 2px solid #fff; box-shadow: 0 2px 5px #0006; color: #fff; display: grid; place-items: center; }
-.pin svg { rotate: 45deg; width: 17px; height: 17px; }
-.pin.resuelto, .pin.visitado { opacity: .55; }
-.pin.pendiente { border-style: dashed; border-color: var(--tinta); }
-.pin.activo { outline: 4px solid var(--sol); opacity: 1; }
-.grupo { background: var(--sierra); color: #fff; border: 3px solid #fff; border-radius: 50%; display: grid; place-items: center; font-weight: 700; box-shadow: 0 2px 6px #0005; }
+.maplibregl-map { font: inherit; }
+.maplibregl-ctrl.maplibregl-ctrl-attrib { font-size: 11px; line-height: 1.5; }
+.maplibregl-ctrl-bottom-left { bottom: 24px; }
+.maplibregl-ctrl-group button { width: 40px; height: 40px; }
+.pin-nuevo { width: 42px; height: 42px; border-radius: 50%; background: var(--tinta); border: 4px solid var(--sol); color: #fff; display: grid; place-items: center; cursor: grab; box-shadow: 0 2px 8px #0007; margin-bottom: 9px; }
+.pin-nuevo::after { content: ''; position: absolute; bottom: -11px; border: 7px solid transparent; border-top-color: var(--sol); border-bottom: 0; }
+#modos { position: absolute; top: 12px; left: 12px; right: 64px; z-index: 1; display: flex; gap: 8px; flex-wrap: wrap; pointer-events: none; align-items: flex-start; }
+#modos > * { pointer-events: auto; }
+.conmutador, .suelto { background: #fff; border-radius: 8px; box-shadow: 0 1px 5px #0004; display: flex; border: 0; }
+.conmutador button, button.suelto, .suelto summary { min-height: 40px; padding: 0 12px; border: 0; background: none; border-radius: 8px; font-weight: 650; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+button.suelto { background: #fff; }
+.conmutador button[aria-pressed=true], .suelto[aria-pressed=true] { background: var(--sierra); color: #fff; }
+.suelto summary { list-style: none; }
+.suelto summary::-webkit-details-marker { display: none; }
+details.suelto { position: relative; }
+details.suelto > div { position: absolute; top: 46px; left: 0; width: 260px; background: #fff; border-radius: 10px; padding: 8px 14px 12px; box-shadow: 0 4px 18px #0005; }
+.colocando #modos { display: none; }
 #agregar { position: absolute; right: 16px; bottom: 34px; z-index: 1; min-height: 50px; padding: 0 20px; font-size: 16px; box-shadow: 0 3px 12px #0004; }
 #colocar { position: absolute; top: 14px; left: 50%; translate: -50%; z-index: 1; background: var(--sierra); color: #fff; padding: 12px 16px; border-radius: 10px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100% - 28px); box-shadow: 0 4px 16px #0005; }
 .colocando #mapa { cursor: crosshair; }
@@ -108,7 +128,11 @@ dialog p { margin-bottom: 14px; }
   .plegado #cuerpo { display: none; }
   .plegado #plegar svg { rotate: 0deg; }
   #mapa { bottom: calc(56dvh - 2px); }
-  .leaflet-control-scale { display: none; }
+  .maplibregl-ctrl-scale { display: none; }
+  .maplibregl-ctrl-bottom-left { bottom: 0; }
+  .maplibregl-ctrl.maplibregl-ctrl-attrib { font-size: 10px; max-width: calc(100vw - 205px); }
+  #modos { gap: 6px; right: 58px; }
+  .conmutador button, button.suelto, .suelto summary { padding: 0 9px; font-size: 14px; }
   .plegado #mapa { bottom: calc(92px + env(safe-area-inset-bottom)); }
   #agregar { bottom: calc(56dvh + 30px); }
   .plegado #agregar { bottom: calc(130px + env(safe-area-inset-bottom)); }

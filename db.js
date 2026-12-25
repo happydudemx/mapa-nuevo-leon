@@ -3,6 +3,7 @@ import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { ubicar } from './geo.js';
 
 const scrypt = promisify(scryptCb);
 
@@ -34,6 +35,11 @@ export function abrirBase(carpeta) {
       id INTEGER PRIMARY KEY, punto_id INTEGER NOT NULL REFERENCES puntos(id) ON DELETE CASCADE,
       usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
       texto TEXT NOT NULL, creado INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS aportes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, punto_id INTEGER NOT NULL REFERENCES puntos(id) ON DELETE CASCADE,
+      usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, texto TEXT NOT NULL, foto TEXT,
+      publicacion TEXT NOT NULL CHECK (publicacion IN ('pendiente','publicado','rechazado')), creado INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS aportes_punto ON aportes(punto_id);
     CREATE TABLE IF NOT EXISTS avisos (
       punto_id INTEGER NOT NULL REFERENCES puntos(id) ON DELETE CASCADE,
       usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -43,7 +49,23 @@ export function abrirBase(carpeta) {
       punto_id INTEGER NOT NULL REFERENCES puntos(id) ON DELETE CASCADE,
       usuario_id INTEGER NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE, fecha INTEGER NOT NULL);
   `);
+  ampliarPuntos(db);
   return db;
+}
+
+/** Agrega las columnas territoriales a bases creadas con versiones anteriores y ubica sus puntos. */
+function ampliarPuntos(db) {
+  const hay = new Set(db.prepare('PRAGMA table_info(puntos)').all().map((c) => c.name));
+  for (const c of ['cve_ent', 'estado', 'cve_mun', 'cve_loc', 'localidad', 'cp', 'colonia', 'area', 'zona']) {
+    if (!hay.has(c)) db.exec(`ALTER TABLE puntos ADD COLUMN ${c} TEXT NOT NULL DEFAULT ''`);
+  }
+  for (const p of db.prepare("SELECT id, lat, lng FROM puntos WHERE cve_ent = ''").all()) {
+    const u = ubicar(p.lat, p.lng);
+    if (u) {
+      db.prepare(`UPDATE puntos SET cve_ent = ?, estado = ?, cve_mun = ?, municipio = ?, cve_loc = ?, localidad = ?, cp = ?, area = ?
+        WHERE id = ?`).run(u.cveEnt, u.estado, u.cveMun, u.municipio, u.cveLoc, u.localidad, u.cp, u.area, p.id);
+    }
+  }
 }
 
 /** Copia consistente del día en respaldos/. Conserva las 7 más recientes. No incluye fotos. */

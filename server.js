@@ -5,14 +5,14 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CATEGORIAS } from './categorias.js';
 import { abrirBase, cifrarClave, respaldar, verificarClave } from './db.js';
-import { municipioDe } from './geo.js';
+import { archivoGeo, ubicar } from './geo.js';
 
 const RAIZ = fileURLToPath(new URL('.', import.meta.url));
 const PUBLICO = join(RAIZ, 'public');
 const DIA = 86_400_000;
 const TIPOS = {
-  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.geojson': 'application/geo+json', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8',
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.txt': 'text/plain; charset=utf-8',
 };
 
 class ErrorHttp extends Error {
@@ -30,15 +30,20 @@ export function crearServidor({
   // Cabecera con la IP del visitante que el proveedor siempre sobrescribe (p. ej. cf-connecting-ip). Tiene prioridad.
   cabeceraIp = process.env.CLIENT_IP_HEADER?.toLowerCase(),
   cookieSegura = process.env.COOKIE_SECURE === '1',
-  teselas = process.env.TILE_URL ?? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-  atribucion = process.env.TILE_ATTRIBUTION ?? '© colaboradores de OpenStreetMap',
+  estilo = process.env.STYLE_URL ?? 'https://tiles.openfreemap.org/styles/liberty',
+  relieve = process.env.TERRAIN_URL ?? 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png',
+  satelite = process.env.SAT_URL ?? 'https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg',
+  sateliteMax = Number(process.env.SAT_MAXZOOM ?? 14),
+  sateliteAtribucion = process.env.SAT_ATTRIBUTION ??
+    'Sentinel-2 cloudless, https://s2maps.eu, por EOX IT Services GmbH (contiene datos Copernicus Sentinel modificados de 2016 y 2017)',
   limites = true,
 } = {}) {
   const db = abrirBase(datos);
   const q = (sql) => db.prepare(sql);
   const clientes = new Set();
-  const origenTeselas = new URL(teselas.replace('{s}.', '*.').replace(/[{}]/g, '')).origin;
-  const CSP = `default-src 'self'; img-src 'self' data: blob: ${origenTeselas}; style-src 'self' 'unsafe-inline'; ` +
+  const origenes = [...new Set([estilo, relieve, satelite].map((x) => new URL(x.replace(/[{}]/g, '')).origin))].join(' ');
+  const CSP = `default-src 'self'; img-src 'self' data: blob: ${origenes}; connect-src 'self' ${origenes}; ` +
+    `worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; ` +
     `object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`;
 
   // --- Límite de frecuencia en memoria ---
@@ -65,12 +70,18 @@ export function crearServidor({
   }
 
   // --- Consultas de puntos ---
-  const SELECT = `SELECT p.id, p.titulo, p.descripcion, p.categoria, p.lat, p.lng, p.municipio, p.publicacion,
+  const SELECT = `SELECT p.id, p.titulo, p.descripcion, p.categoria, p.lat, p.lng, p.publicacion,
+    p.cve_ent AS cveEnt, p.estado, p.cve_mun AS cveMun, p.municipio, p.cve_loc AS cveLoc, p.localidad, p.cp, p.colonia, p.area, p.zona,
     p.resuelto, p.foto IS NOT NULL AS conFoto, p.creado, p.actualizado, p.usuario_id AS autorId, u.nombre AS autor,
     (SELECT COUNT(*) FROM votos v WHERE v.punto_id = p.id AND v.valor = 1) AS aFavor,
     (SELECT COUNT(*) FROM votos v WHERE v.punto_id = p.id AND v.valor = -1) AS enContra,
-    (SELECT COUNT(*) FROM comentarios c WHERE c.punto_id = p.id) AS comentarios
+    (SELECT COUNT(*) FROM comentarios c WHERE c.punto_id = p.id) AS comentarios,
+    (SELECT COUNT(*) FROM aportes a WHERE a.punto_id = p.id AND a.publicacion = 'publicado') AS aportes,
+    (SELECT COUNT(DISTINCT x) FROM (SELECT p.usuario_id AS x UNION SELECT a.usuario_id FROM aportes a
+      WHERE a.punto_id = p.id AND a.publicacion = 'publicado')) AS colaboradores
     FROM puntos p JOIN usuarios u ON u.id = p.usuario_id`;
+  const APORTE = `SELECT a.id, a.texto, a.foto IS NOT NULL AS conFoto, a.publicacion, a.creado, a.usuario_id AS autorId, u.nombre AS autor
+    FROM aportes a JOIN usuarios u ON u.id = a.usuario_id`;
   const leerPunto = (id) => q(`${SELECT} WHERE p.id = ?`).get(id);
   const esAdmin = (u) => u?.rol === 'admin';
   const esSuyo = (p, u) => Boolean(u) && p.autorId === u.id;
@@ -109,9 +120,11 @@ export function crearServidor({
     const descripcion = texto(b.descripcion ?? '', 0, 1000, 'Descripción');
     exigir(CATEGORIAS.some((c) => c.id === b.categoria), 400, 'Elija una categoría.');
     exigir(Number.isFinite(b.lat) && Number.isFinite(b.lng), 400, 'Falta la ubicación.');
-    const municipio = municipioDe(b.lat, b.lng);
-    exigir(municipio, 400, 'La ubicación está fuera de Nuevo León.');
-    return { titulo, descripcion, categoria: b.categoria, lat: b.lat, lng: b.lng, municipio };
+    const { colonias, tipoArea, ...lugar } = ubicar(b.lat, b.lng) ?? {};
+    exigir(lugar.cveMun, 400, 'La ubicación está fuera de México.');
+    const colonia = b.colonia || '';
+    exigir(!colonia || colonias.includes(colonia), 400, 'La colonia no corresponde al código postal de la ubicación.');
+    return { titulo, descripcion, categoria: b.categoria, lat: b.lat, lng: b.lng, ...lugar, colonia, zona: texto(b.zona ?? '', 0, 80, 'Zona') };
   }
   async function guardarFoto(dato) {
     const m = typeof dato === 'string' && /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(dato);
@@ -122,6 +135,8 @@ export function crearServidor({
     return nombre;
   }
   const borrarFoto = (nombre) => nombre && unlink(join(datos, 'fotos', nombre)).catch(() => {});
+  const LUGAR = ['cve_ent', 'estado', 'cve_mun', 'municipio', 'cve_loc', 'localidad', 'cp', 'colonia', 'area', 'zona'];
+  const lugarDe = (p) => [p.cveEnt, p.estado, p.cveMun, p.municipio, p.cveLoc, p.localidad, p.cp, p.colonia, p.area, p.zona];
   const nombreFoto = (id) => q('SELECT foto FROM puntos WHERE id = ?').get(id)?.foto;
 
   // --- Sesiones ---
@@ -142,7 +157,7 @@ export function crearServidor({
 
   // --- Rutas: [método, patrón, nivel de acceso, función] ---
   const rutas = [
-    ['GET', '/api/config', 'todos', () => ({ categorias: CATEGORIAS, teselas, atribucion })],
+    ['GET', '/api/config', 'todos', () => ({ categorias: CATEGORIAS, estilo, relieve, satelite, sateliteMax, sateliteAtribucion })],
     ['GET', '/api/salud', 'todos', () => ({ ok: Boolean(q('SELECT COUNT(*) AS n FROM usuarios').get()) })],
     ['GET', '/api/yo', 'todos', ({ u }) => ({ usuario: perfil(u) })],
 
@@ -180,15 +195,29 @@ export function crearServidor({
       miVoto: u ? q('SELECT valor FROM votos WHERE punto_id = ? AND usuario_id = ?').get(id, u.id)?.valor ?? 0 : 0,
       comentarios: q(`SELECT c.id, c.texto, c.creado, c.usuario_id AS autorId, u.nombre AS autor FROM comentarios c
         JOIN usuarios u ON u.id = c.usuario_id WHERE c.punto_id = ? ORDER BY c.creado`).all(id),
+      aportes: q(`${APORTE} WHERE a.punto_id = ? AND (a.publicacion = 'publicado' OR a.usuario_id = ? OR ?) ORDER BY a.creado`)
+        .all(id, u?.id ?? 0, esAdmin(u) ? 1 : 0),
     })],
+    ['GET', '/api/ubicar', 'todos', ({ url, ip }) => {
+      limitar(`ubicar:${ip}`, 300, 900_000);
+      const lat = Number(url.searchParams.get('lat') || NaN), lng = Number(url.searchParams.get('lng') || NaN);
+      const lugar = Number.isFinite(lat) && Number.isFinite(lng) && ubicar(lat, lng);
+      exigir(lugar, 404, 'La ubicación está fuera de México.');
+      // Puntos publicados a menos de 60 m, para complementar en lugar de duplicar.
+      const g = 60 / 111_320, k = Math.cos((lat * Math.PI) / 180);
+      const cercanos = q(`${SELECT} WHERE p.publicacion = 'publicado' AND p.lat BETWEEN ? AND ? AND p.lng BETWEEN ? AND ?`)
+        .all(lat - g, lat + g, lng - g / k, lng + g / k).map((p) => ({ ...p, metros: Math.round(Math.hypot(p.lat - lat, (p.lng - lng) * k) * 111_320) }))
+        .filter((p) => p.metros <= 60).sort((a, b) => a.metros - b.metros).slice(0, 5);
+      return { lugar, cercanos };
+    }],
     ['POST', '/api/puntos', 'cuenta', async ({ b, u }) => {
       const p = validarPunto(b);
       limitar(`punto:${u.id}`, 20, 3_600_000);
       const foto = b.foto ? await guardarFoto(b.foto) : null;
       const publicacion = publicaDirecto(u) ? 'publicado' : 'pendiente';
       const ahora = Date.now();
-      const id = Number(q(`INSERT INTO puntos (titulo, descripcion, categoria, lat, lng, municipio, usuario_id, publicacion, foto, creado, actualizado)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(p.titulo, p.descripcion, p.categoria, p.lat, p.lng, p.municipio,
+      const id = Number(q(`INSERT INTO puntos (titulo, descripcion, categoria, lat, lng, ${LUGAR}, usuario_id, publicacion, foto, creado, actualizado)
+        VALUES (?, ?, ?, ?, ?, ${LUGAR.map(() => '?')}, ?, ?, ?, ?, ?)`).run(p.titulo, p.descripcion, p.categoria, p.lat, p.lng, ...lugarDe(p),
         u.id, publicacion, foto, ahora, ahora).lastInsertRowid);
       if (publicacion === 'publicado') registrar('nuevo', id, u.id);
       return { punto: anunciar(id) };
@@ -203,9 +232,9 @@ export function crearServidor({
       // Una edición de una cuenta sin confianza vuelve a revisión: evita cambiar el contenido ya aprobado.
       const publicacion = esAdmin(u) ? actual.publicacion
         : publicaDirecto(u) && actual.publicacion !== 'rechazado' ? 'publicado' : 'pendiente';
-      q(`UPDATE puntos SET titulo = ?, descripcion = ?, categoria = ?, lat = ?, lng = ?, municipio = ?, foto = ?,
+      q(`UPDATE puntos SET titulo = ?, descripcion = ?, categoria = ?, lat = ?, lng = ?, ${LUGAR.map((c) => `${c} = ?`)}, foto = ?,
         publicacion = ?, actualizado = ? WHERE id = ?`).run(p.titulo, p.descripcion, p.categoria, p.lat, p.lng,
-        p.municipio, foto ?? null, publicacion, Date.now(), id);
+        ...lugarDe(p), foto ?? null, publicacion, Date.now(), id);
       if (previa !== foto) await borrarFoto(previa);
       if (publicacion === 'publicado') registrar('editado', id, u.id);
       return { punto: anunciar(id) };
@@ -213,9 +242,9 @@ export function crearServidor({
     ['DELETE', '/api/puntos/:id', 'cuenta', async ({ id, u }) => {
       const p = puntoVisible(id, u);
       exigir(esSuyo(p, u) || esAdmin(u), 403, 'Solo puede eliminar sus propios puntos.');
-      const foto = nombreFoto(id);
+      const fotos = [nombreFoto(id), ...q('SELECT foto FROM aportes WHERE punto_id = ?').all(id).map((a) => a.foto)];
       q('DELETE FROM puntos WHERE id = ?').run(id);
-      await borrarFoto(foto);
+      await Promise.all(fotos.map(borrarFoto));
       emitir({ tipo: 'baja', id });
       emitir({ tipo: 'cola' }, true);
       return { ok: true };
@@ -254,6 +283,33 @@ export function crearServidor({
       q('DELETE FROM comentarios WHERE id = ?').run(id);
       return { punto: anunciar(c.punto_id) };
     }],
+    ['POST', '/api/puntos/:id/aportes', 'cuenta', async ({ id, b, u }) => {
+      puntoPublicado(id, u);
+      const t = texto(b.texto, 5, 1000, 'Información');
+      limitar(`aporte:${u.id}`, 20, 3_600_000);
+      const foto = b.foto ? await guardarFoto(b.foto) : null;
+      const publicacion = publicaDirecto(u) ? 'publicado' : 'pendiente';
+      q('INSERT INTO aportes (punto_id, usuario_id, texto, foto, publicacion, creado) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(id, u.id, t, foto, publicacion, Date.now());
+      if (publicacion === 'publicado') registrar('aporte', id, u.id);
+      return { punto: anunciar(id), publicacion };
+    }],
+    ['DELETE', '/api/aportes/:id', 'cuenta', async ({ id, u }) => {
+      const a = q('SELECT * FROM aportes WHERE id = ?').get(id);
+      exigir(a && (a.usuario_id === u.id || a.publicacion === 'publicado' || esAdmin(u)), 404, 'La aportación ya no existe.');
+      exigir(a.usuario_id === u.id || esAdmin(u), 403, 'Solo puede eliminar sus propias aportaciones.');
+      q('DELETE FROM aportes WHERE id = ?').run(id);
+      await borrarFoto(a.foto);
+      return { punto: anunciar(a.punto_id) };
+    }],
+    ['POST', '/api/aportes/:id/moderar', 'admin', ({ id, b }) => {
+      const a = q('SELECT * FROM aportes WHERE id = ?').get(id);
+      exigir(a, 404, 'La aportación ya no existe.');
+      exigir(['publicado', 'rechazado'].includes(b.publicacion), 400, 'Decisión no válida.');
+      q('UPDATE aportes SET publicacion = ? WHERE id = ?').run(b.publicacion, id);
+      if (b.publicacion === 'publicado' && a.publicacion !== 'publicado') registrar('aporte', a.punto_id, a.usuario_id);
+      return { punto: anunciar(a.punto_id) };
+    }],
     ['POST', '/api/puntos/:id/aviso', 'cuenta', ({ id, b, u }) => {
       puntoPublicado(id, u);
       const motivo = texto(b.motivo, 5, 300, 'Motivo');
@@ -265,6 +321,7 @@ export function crearServidor({
 
     ['GET', '/api/moderacion', 'admin', () => ({
       pendientes: q(`${SELECT} WHERE p.publicacion = 'pendiente' ORDER BY p.actualizado`).all(),
+      aportes: q(`${SELECT} WHERE EXISTS (SELECT 1 FROM aportes a WHERE a.punto_id = p.id AND a.publicacion = 'pendiente')`).all(),
       avisados: q(`${SELECT} WHERE p.publicacion = 'publicado' AND EXISTS (SELECT 1 FROM avisos a WHERE a.punto_id = p.id)`).all()
         .map((p) => ({ ...p, motivos: q('SELECT motivo FROM avisos WHERE punto_id = ?').all(p.id).map((a) => a.motivo) })),
     })],
@@ -312,7 +369,8 @@ export function crearServidor({
   }
 
   async function atender(req, res) {
-    const ruta = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    const url = new URL(req.url, 'http://x');
+    const ruta = decodeURIComponent(url.pathname);
     res.setHeader('Content-Security-Policy', CSP);
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
@@ -326,10 +384,13 @@ export function crearServidor({
       res.on('close', () => clientes.delete(c));
       return;
     }
-    const foto = /^\/api\/puntos\/(\d{1,12})\/foto$/.exec(ruta);
+    const foto = /^\/api\/(puntos|aportes)\/(\d{1,12})\/foto$/.exec(ruta);
     if (foto && req.method === 'GET') {
-      puntoVisible(Number(foto[1]), usuarioDe(req));
-      const nombre = nombreFoto(Number(foto[1]));
+      const id = Number(foto[2]), u = usuarioDe(req);
+      const a = foto[1] === 'aportes' && q('SELECT * FROM aportes WHERE id = ?').get(id);
+      exigir(foto[1] === 'puntos' || (a && (a.publicacion === 'publicado' || a.usuario_id === u?.id || esAdmin(u))), 404, 'Sin foto.');
+      puntoVisible(a ? a.punto_id : id, u);
+      const nombre = a ? a.foto : nombreFoto(id);
       exigir(nombre, 404, 'Sin foto.');
       const bytes = await readFile(join(datos, 'fotos', nombre));
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, no-cache' });
@@ -345,10 +406,16 @@ export function crearServidor({
       const b = ['POST', 'PUT'].includes(req.method) ? await leerCuerpo(req) : null;
       const reenviada = proxy && req.headers['x-forwarded-for']?.split(',').at(-1).trim();
       const ip = (cabeceraIp && req.headers[cabeceraIp]) || reenviada || req.socket.remoteAddress;
-      return json(res, 200, await r.fn({ req, res, u, b, ip, id: Number(r.re.exec(ruta)[1]) }));
+      return json(res, 200, await r.fn({ req, res, url, u, b, ip, id: Number(r.re.exec(ruta)[1]) }));
     }
 
     exigir(['GET', 'HEAD'].includes(req.method), 405, 'Método no permitido.');
+    if (ruta.startsWith('/geo/')) {
+      const datosGeo = archivoGeo(ruta.slice(5).replace(/\.json$/, ''));
+      exigir(datosGeo, 404, 'No encontrado.');
+      res.writeHead(200, { 'Content-Type': 'application/geo+json', 'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=86400' });
+      return res.end(datosGeo);
+    }
     const archivo = normalize(join(PUBLICO, ruta === '/' ? 'index.html' : ruta));
     exigir(archivo.startsWith(PUBLICO + sep) && TIPOS[extname(archivo)], 404, 'No encontrado.');
     const bytes = await readFile(archivo).catch(() => { throw new ErrorHttp(404, 'No encontrado.'); });
@@ -376,6 +443,6 @@ export function crearServidor({
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const puerto = Number(process.env.PORT ?? 3000);
   const s = crearServidor();
-  s.listen(puerto, () => console.log(`Mapa de Nuevo León en http://localhost:${puerto}`));
+  s.listen(puerto, () => console.log(`Mapa de México en http://localhost:${puerto}`));
   for (const señal of ['SIGINT', 'SIGTERM']) process.on(señal, () => s.cerrar().then(() => process.exit(0)));
 }

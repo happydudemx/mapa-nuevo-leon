@@ -2,7 +2,7 @@
   "name": "mapa-nuevo-leon",
   "version": "1.0.0",
   "private": true,
-  "description": "Mapa colaborativo de Nuevo León, México",
+  "description": "Mapa colaborativo de México en 3D",
   "type": "module",
   "engines": { "node": ">=22.13" },
   "scripts": {

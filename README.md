@@ -1,16 +1,18 @@
-# Mapa colaborativo de Nuevo León
+# Mapa colaborativo de México
 
-Mapa interactivo de los 51 municipios. Cualquier visitante puede consultar y monitorear. Las cuentas registradas pueden contribuir.
+Mapa interactivo en 2D y 3D de los 32 estados, con vista inicial en Monterrey. Cualquier visitante puede consultar y monitorear. Las cuentas registradas pueden contribuir.
 
 | Función | Sin cuenta | Con cuenta | Administración |
 |---|---|---|---|
 | Ver, buscar, filtrar, compartir enlace (`/#12`), marcar como visto | Sí | Sí | Sí |
 | Actividad y cambios en tiempo real | Sí | Sí | Sí |
-| Agregar puntos con foto, confirmar, comentar, señalar errores | No | Sí | Sí |
+| Girar, inclinar, ver relieve, edificios, satélite y límites | Sí | Sí | Sí |
+| Agrupar por estado, municipio, ciudad, código postal, colonia, reserva o zona | Sí | Sí | Sí |
+| Agregar puntos con foto, complementar los de otros, confirmar, comentar, señalar errores | No | Sí | Sí |
 | Editar, eliminar o marcar como resuelto | No | Solo lo propio | Todo |
 | Aprobar, rechazar y retirar | No | No | Sí |
 
-Los puntos de una cuenta nueva pasan por revisión. Con 3 puntos publicados, la cuenta publica directamente. Los comentarios se publican sin revisión previa.
+Los puntos de una cuenta nueva pasan por revisión. Con 3 puntos publicados, la cuenta publica directamente. La información complementaria sigue la misma regla. Los comentarios se publican sin revisión previa.
 
 ## Ejecutar
 
@@ -37,7 +39,9 @@ Las categorías se editan en `categorias.js`. Variables de entorno:
 | `COOKIE_SECURE` | vacío | Use `1` en producción con HTTPS |
 | `TRUST_PROXY` | vacío | Use `1` solo detrás de un proxy propio que escriba `X-Forwarded-For` |
 | `CLIENT_IP_HEADER` | vacío | Cabecera con la IP del visitante, solo si el proveedor siempre la sobrescribe. Se usa para los límites de intentos |
-| `TILE_URL`, `TILE_ATTRIBUTION` | OpenStreetMap | Proveedor del mapa base |
+| `STYLE_URL` | OpenFreeMap | Estilo MapLibre del mapa de calles |
+| `TERRAIN_URL` | AWS Terrain Tiles | Relieve en formato Terrarium |
+| `SAT_URL`, `SAT_ATTRIBUTION`, `SAT_MAXZOOM` | Sentinel-2 de EOX, 14 | Imagen de satélite (`{z}`, `{x}`, `{y}`). Detalle de 10 m por píxel; para más detalle, use un proveedor con contrato |
 
 ## Publicar en Render
 
@@ -58,14 +62,18 @@ Cada cambio en `main` se publica automáticamente, con unos segundos de interrup
 
 **Respaldos.** El servidor guarda una copia diaria de la base en `/data/respaldos` y conserva 7. Render toma además una instantánea diaria del disco, disponible 7 días. Descargue copias periódicamente fuera de Render. Si restaura una instantánea y la base falla, detenga el servidor, elimine `mapa.db-wal` y `mapa.db-shm`, y reemplace `mapa.db` por la copia más reciente de `respaldos`.
 
+## Actualizar
+
+Detenga el servidor, copie la carpeta `data` a la versión nueva y ejecute `npm start`. La base se adapta al iniciar y los puntos existentes reciben estado, ciudad, código postal y área protegida.
+
 ## Producción
 
 - Necesita un servidor con disco persistente y un solo proceso. No funciona en alojamiento estático (GitHub Pages) ni en funciones sin servidor.
 - Coloque un proxy con HTTPS delante. El navegador solo permite la geolocalización en HTTPS o `localhost`.
-- El servidor de teselas de OpenStreetMap es comunitario y no garantiza servicio. Con tráfico considerable, contrate un proveedor y cambie `TILE_URL`.
+- OpenFreeMap y las imágenes de EOX son servicios gratuitos sin garantía de disponibilidad. Con tráfico considerable, contrate un proveedor y cambie las variables.
 - Publique un aviso de privacidad antes de abrir el registro.
 - Node marca su módulo SQLite como experimental. Pruebe antes de cambiar de versión mayor.
 
 ## Datos
 
-Límites municipales: CONABIO 2023, mediante `PhantomInsights/mexico-geojson`, simplificados para web. En los bordes, el municipio asignado puede variar por decenas o cientos de metros. Licencias de terceros: `public/vendor/LICENCIAS.txt`.
+`geo/` contiene límites simplificados para web; las fuentes están en `geo/FUENTES.txt`: INEGI (Marco Geoestadístico 2026), Correos de México y CONANP. Cerca de un límite, la asignación puede variar por decenas de metros. No existe un polígono nacional abierto de colonias, por lo que quien publica elige la colonia entre las del código postal. Algunas ubicaciones no tienen código postal o colonia en los catálogos. Licencias de terceros: `public/vendor/LICENCIAS.txt`.

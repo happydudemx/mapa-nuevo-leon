@@ -1,0 +1,6 @@
+estados, mun, loc: INEGI, Marco Geoestadístico 2026 (UPC 794551207543). Términos de Libre Uso de la Información del INEGI.
+  Las áreas geoestadísticas sirven para referenciar estadística; no son la división político-administrativa oficial.
+cp: polígonos de códigos postales de Correos de México, mediante open-mexico/mexico-geojson (MIT, (c) 2021 Arturo Ortega Robles).
+col: catálogo de códigos postales de Correos de México, mediante IcaliaLabs/sepomex (MIT).
+anp: CONANP, 232 áreas naturales protegidas federales y 658 áreas destinadas voluntariamente a la conservación (noviembre de 2026).
+Geometrías simplificadas para web: 40 a 60 m, y 700 m en los contornos estatales.

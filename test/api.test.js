@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { abrirBase, respaldar } from '../db.js';
 import { crearServidor } from '../server.js';
-import { municipioDe } from '../geo.js';
+import { ubicar } from '../geo.js';
 
 let s, base, dir;
 before(async () => {
@@ -44,10 +44,18 @@ async function admin(nombre) {
   return c;
 }
 
-test('ubica municipios y descarta puntos fuera del estado', () => {
-  assert.equal(municipioDe(25.67, -100.31), 'Monterrey');
-  assert.equal(municipioDe(24.86, -99.565), 'Linares');
-  assert.equal(municipioDe(19.43, -99.13), null);
+test('ubica en todo el país y descarta puntos fuera de México', () => {
+  const m = ubicar(25.6692, -100.3099);
+  assert.deepEqual([m.estado, m.municipio, m.localidad, m.cp], ['Nuevo León', 'Monterrey', 'Monterrey', '64000']);
+  assert.ok(m.colonias.includes('Monterrey Centro'));
+  for (const [lat, lng, est, mun] of [[19.4326, -99.1332, 'Ciudad de México', 'Cuauhtémoc'], [20.6767, -103.3475, 'Jalisco', 'Guadalajara'],
+    [20.9674, -89.6237, 'Yucatán', 'Mérida'], [32.5149, -117.0382, 'Baja California', 'Tijuana'], [24.86, -99.565, 'Nuevo León', 'Linares']]) {
+    const u = ubicar(lat, lng);
+    assert.deepEqual([u?.estado, u?.municipio], [est, mun]);
+  }
+  assert.match(ubicar(25.60, -100.42).area, /Cumbres de Monterrey/);
+  assert.equal(ubicar(27.6, -99.45), null); // Laredo, Texas
+  assert.equal(ubicar(40.4, -3.7), null);
 });
 
 test('una visita sin cuenta puede ver y no puede contribuir', async () => {
@@ -56,7 +64,8 @@ test('una visita sin cuenta puede ver y no puede contribuir', async () => {
   assert.equal((await v('GET', '/api/actividad')).estado, 200);
   for (const [m, r] of [['POST', '/api/puntos'], ['PUT', '/api/puntos/1'], ['DELETE', '/api/puntos/1'],
     ['POST', '/api/puntos/1/voto'], ['POST', '/api/puntos/1/estado'], ['POST', '/api/puntos/1/comentarios'],
-    ['POST', '/api/puntos/1/aviso'], ['POST', '/api/puntos/1/moderar'], ['GET', '/api/moderacion'], ['DELETE', '/api/comentarios/1']]) {
+    ['POST', '/api/puntos/1/aviso'], ['POST', '/api/puntos/1/moderar'], ['GET', '/api/moderacion'], ['DELETE', '/api/comentarios/1'],
+    ['POST', '/api/puntos/1/aportes'], ['DELETE', '/api/aportes/1'], ['POST', '/api/aportes/1/moderar']]) {
     assert.equal((await v(m, r, m === 'GET' || m === 'DELETE' ? undefined : PUNTO)).estado, 401, `${m} ${r}`);
   }
 });
@@ -100,7 +109,7 @@ test('revisión previa, confianza y permisos', async () => {
 
 test('validación, fotos, origen y sesión', async () => {
   const c = await cuenta('carla');
-  assert.equal((await c('POST', '/api/puntos', { ...PUNTO, lat: 19.4, lng: -99.1 })).estado, 400);
+  assert.equal((await c('POST', '/api/puntos', { ...PUNTO, lat: 29.76, lng: -95.37 })).estado, 400);
   assert.equal((await c('POST', '/api/puntos', { ...PUNTO, categoria: 'x' })).estado, 400);
   assert.equal((await c('POST', '/api/puntos', { ...PUNTO, foto: 'data:image/jpeg;base64,PHN2Zz4=' })).estado, 400);
   assert.equal((await c('POST', '/api/puntos', PUNTO, { origin: 'https://otro.example' })).estado, 403);
@@ -164,5 +173,59 @@ test('respaldo diario legible y con un máximo de 7 copias', () => {
   const copia = new DatabaseSync(join(d, 'respaldos', copias.at(-1)));
   assert.equal(copia.prepare('SELECT COUNT(*) AS n FROM usuarios').get().n, 1);
   copia.close(); db.close();
+  rmSync(d, { recursive: true });
+});
+
+test('varias cuentas complementan un punto con revisión previa', async () => {
+  const jefa = await admin('jefa3'), eva = await cuenta('eva'), fer = await cuenta('fer'), v = cliente();
+  const base1 = { ...PUNTO, titulo: 'Mural', categoria: 'cultura', lat: 25.6700, lng: -100.3200 };
+  const { punto } = await jefa('POST', '/api/puntos', { ...base1, zona: 'Barrio Antiguo' });
+  assert.equal(punto.zona, 'Barrio Antiguo');
+  const foto = `data:image/jpeg;base64,${Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1]).toString('base64')}`;
+  const r = await eva('POST', `/api/puntos/${punto.id}/aportes`, { texto: 'Lo pintaron en 2019', foto });
+  assert.equal(r.publicacion, 'pendiente');
+  assert.equal((await v('GET', `/api/puntos/${punto.id}`)).aportes.length, 0);
+  assert.equal((await fer('GET', `/api/puntos/${punto.id}`)).aportes.length, 0);
+  const [a] = (await eva('GET', `/api/puntos/${punto.id}`)).aportes;
+  assert.equal((await v('GET', `/api/aportes/${a.id}/foto`)).estado, 404);
+  assert.equal((await eva('POST', `/api/aportes/${a.id}/moderar`, { publicacion: 'publicado' })).estado, 403);
+  assert.equal((await jefa('GET', '/api/moderacion')).aportes.length, 1);
+  await jefa('POST', `/api/aportes/${a.id}/moderar`, { publicacion: 'publicado' });
+  const visto = await v('GET', `/api/puntos/${punto.id}`);
+  assert.deepEqual([visto.aportes[0].autor, visto.punto.aportes, visto.punto.colaboradores], ['eva', 1, 2]);
+  assert.equal((await v('GET', `/api/aportes/${a.id}/foto`)).estado, 200);
+  assert.equal((await fer('DELETE', `/api/aportes/${a.id}`)).estado, 403);
+
+  const cerca = await v('GET', '/api/ubicar?lat=25.6702&lng=-100.3200');
+  assert.ok(cerca.cercanos.some((p) => p.id === punto.id));
+  assert.ok(!(await v('GET', '/api/ubicar?lat=25.6720&lng=-100.3200')).cercanos.some((p) => p.id === punto.id));
+  assert.equal((await v('GET', '/api/ubicar')).estado, 404);
+  assert.equal((await jefa('POST', '/api/puntos', { ...base1, colonia: 'Inventada' })).estado, 400);
+  assert.equal((await jefa('POST', '/api/puntos', { ...base1, colonia: cerca.lugar.colonias[0] })).punto.colonia, cerca.lugar.colonias[0]);
+  assert.equal((await eva('DELETE', `/api/aportes/${a.id}`)).punto.aportes, 0);
+});
+
+test('capas geográficas públicas', async () => {
+  const r = await fetch(`${base}/geo/mun/19.json`);
+  assert.equal((await r.json()).features.length, 51);
+  for (const x of ['col/19', 'mun/33', '../server', 'mun/1']) assert.equal((await fetch(`${base}/geo/${x}.json`)).status, 404, x);
+});
+
+test('actualiza una base de la versión anterior sin perder puntos', () => {
+  const d = mkdtempSync(join(tmpdir(), 'mapa-'));
+  const vieja = new DatabaseSync(join(d, 'mapa.db'));
+  vieja.exec(`CREATE TABLE usuarios (id INTEGER PRIMARY KEY, nombre TEXT, clave TEXT, rol TEXT, creado INTEGER);
+    CREATE TABLE puntos (id INTEGER PRIMARY KEY AUTOINCREMENT, titulo TEXT NOT NULL, descripcion TEXT NOT NULL, categoria TEXT NOT NULL,
+      lat REAL NOT NULL, lng REAL NOT NULL, municipio TEXT NOT NULL, usuario_id INTEGER NOT NULL, publicacion TEXT NOT NULL,
+      resuelto INTEGER NOT NULL DEFAULT 0, foto TEXT, creado INTEGER NOT NULL, actualizado INTEGER NOT NULL);
+    INSERT INTO usuarios VALUES (1, 'ana', 'x', 'admin', 1);
+    INSERT INTO puntos VALUES (7, 'Viejo', '', 'cultura', 25.6692, -100.3099, 'Monterrey', 1, 'publicado', 0, NULL, 1, 1);`);
+  vieja.close();
+  for (let i = 0; i < 2; i++) {
+    const db = abrirBase(d);
+    const p = db.prepare('SELECT * FROM puntos').get();
+    assert.deepEqual([p.id, p.titulo, p.estado, p.cve_mun, p.cp], [7, 'Viejo', 'Nuevo León', '19039', '64000']);
+    db.close();
+  }
   rmSync(d, { recursive: true });
 });
